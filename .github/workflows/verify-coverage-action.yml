@@ -28,13 +28,16 @@ jobs:
           - fixture: missing
             outcome: failure
             result: error
+          - fixture: current-complete
+            outcome: success
+            result: pass
 
     steps:
       - name: Fetch public synthetic fixtures
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: hermes-labs-ai/hermes-rubric
-          ref: 87254a798a7fe7737b2094952509cfe7ad1cc716
+          ref: df4bfb27da4944e537d34e9d747a2637688998b0
           path: rubric-source
           persist-credentials: false
 
@@ -44,17 +47,27 @@ jobs:
           python-version: "3.10"
 
       - name: Stage the assessment artifact
-        if: matrix.fixture != 'missing'
+        if: matrix.fixture != 'missing' && matrix.fixture != 'current-complete'
         env:
           FIXTURE: ${{ matrix.fixture }}
         run: |
           mkdir -p artifacts
           cp "rubric-source/examples/junit/fixtures/$FIXTURE.json" artifacts/assessment.json
 
+      - name: Generate a saved assessment with the published 1.3.0 wheel
+        if: matrix.fixture == 'current-complete'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/rubric-producer"
+          producer="$RUNNER_TEMP/rubric-producer/bin/python"
+          "$producer" -m pip install --only-binary=:all: hermes-rubric==1.3.0
+          "$producer" -I rubric-source/examples/junit/make_fixtures.py "$RUNNER_TEMP/assessments"
+          mkdir -p artifacts
+          cp "$RUNNER_TEMP/assessments/complete.json" artifacts/assessment.json
+
       - name: Gate the saved assessment
         id: gate
         continue-on-error: true
-        uses: hermes-labs-ai/hermes-rubric/.github/actions/assessment-gate@87254a798a7fe7737b2094952509cfe7ad1cc716
+        uses: hermes-labs-ai/hermes-rubric/.github/actions/assessment-gate@df4bfb27da4944e537d34e9d747a2637688998b0
         with:
           minimum-score: "8"
           report-path: ${{ runner.temp }}/assessment-junit.xml
