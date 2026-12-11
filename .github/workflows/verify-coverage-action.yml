@@ -1,0 +1,83 @@
+name: Verify the coverage action from a consumer repository
+
+on:
+  push:
+    branches: [hermes/coverage-action-replay-20261211]
+    paths: [.github/workflows/verify-coverage-action.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - fixture: complete
+            outcome: success
+            result: pass
+          - fixture: below
+            outcome: failure
+            result: failure
+          - fixture: partial
+            outcome: failure
+            result: skipped
+          - fixture: missing
+            outcome: failure
+            result: error
+
+    steps:
+      - name: Fetch public synthetic fixtures
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: hermes-labs-ai/hermes-rubric
+          ref: 87254a798a7fe7737b2094952509cfe7ad1cc716
+          path: rubric-source
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.10"
+
+      - name: Stage the assessment artifact
+        if: matrix.fixture != 'missing'
+        env:
+          FIXTURE: ${{ matrix.fixture }}
+        run: |
+          mkdir -p artifacts
+          cp "rubric-source/examples/junit/fixtures/$FIXTURE.json" artifacts/assessment.json
+
+      - name: Gate the saved assessment
+        id: gate
+        continue-on-error: true
+        uses: hermes-labs-ai/hermes-rubric/.github/actions/assessment-gate@87254a798a7fe7737b2094952509cfe7ad1cc716
+        with:
+          minimum-score: "8"
+          report-path: ${{ runner.temp }}/assessment-junit.xml
+          cases: release=artifacts/assessment.json
+
+      - name: Verify the job decision and report
+        env:
+          ACTION_OUTCOME: ${{ steps.gate.outcome }}
+          EXPECTED_OUTCOME: ${{ matrix.outcome }}
+          EXPECTED_RESULT: ${{ matrix.result }}
+        run: |
+          test "$ACTION_OUTCOME" = "$EXPECTED_OUTCOME"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          report = ET.parse(Path(os.environ["RUNNER_TEMP"]) / "assessment-junit.xml")
+          cases = report.findall(".//testcase")
+          assert len(cases) == 1 and cases[0].get("name") == "release"
+          results = [item.tag for item in cases[0] if item.tag in {"failure", "skipped", "error"}]
+          assert len(results) < 2
+          result = results[0] if results else "pass"
+          assert result == os.environ["EXPECTED_RESULT"], result
+          print(f"Verified consumer outcome: {os.environ['ACTION_OUTCOME']}, JUnit: {result}")
+          PY
